@@ -1058,9 +1058,30 @@ fn fonksiyon_menusu(
             f.label_tr()
         }
     };
-    let baslik = if kapanis { "Kapanış" } else { ad(mevcut) };
+    let baslik = if taban {
+        "Temel"
+    } else if kapanis {
+        "Kapanış"
+    } else if mevcut == LineFunction::None {
+        ""
+    } else {
+        mevcut.label_tr()
+    };
     let mut secildi = false;
-    ui.menu_button(format!("{baslik} ▾"), |ui| {
+    let mut dugme = egui::Button::new(egui::RichText::new(baslik).strong())
+        .min_size(vec2(110.0, 22.0));
+    if mevcut != LineFunction::None && !taban && !kapanis {
+        dugme = dugme.fill(Color32::from_rgb(0xDC, 0xEB, 0xFA));
+    }
+    let yanit = ui
+        .add(dugme)
+        .on_hover_text("Sol tık: kenar özellikleri\nSağ tık: fonksiyon seç / çizgi işlemleri");
+    if yanit.clicked() {
+        let (ei, taraf, li) = anahtar;
+        *istek = Some((ei, taraf, li, 9));
+        secildi = true;
+    }
+    yanit.context_menu(|ui| {
         ui.label("Fonksiyon (yalnız bu beden)");
         for f in [
             LineFunction::None,
@@ -1159,6 +1180,9 @@ fn satir_ayari(ui: &mut egui::Ui, s: &mut Durum) {
         .auto_shrink([false, false])
         .show(ui, |ui| {
             for (ei, el) in doc.elements.iter().enumerate() {
+                if ei != s.secili_eleman {
+                    continue;
+                }
                 let baslik = s
                     .ayar
                     .elemanlar
@@ -2098,9 +2122,9 @@ pub fn show(
     yeni_belgeler
 }
 
-fn cizgi_noktalari(g: &DocumentGeometry) -> Vec<Vec<(f64, f64)>> {
+fn cizgi_noktalari(g: &DocumentGeometry, eleman: usize) -> Vec<Vec<(f64, f64)>> {
     let mut cizgiler = Vec::new();
-    for eg in &g.elements {
+    if let Some(eg) = g.elements.get(eleman) {
         for seg in eg.left_segments.iter().chain(eg.right_segments.iter()) {
             let mut c = vec![(seg.start_mm.x, seg.start_mm.y)];
             c.extend(seg.polyline_mm.iter().map(|p| (p.x, p.y)));
@@ -2146,7 +2170,9 @@ fn olcu_tablosu(ui: &mut egui::Ui, s: &Durum, asil: &FormDocument) {
     const TURLER: [&str; 4] = ["Taban/en", "Düz", "Artırma", "Reglan"];
     let mut toplam = [[(0i32, 0i32, 0i32, 0i32); 2]; 4];
     for (ei, (e1, e2)) in asil.elements.iter().zip(&yeni.elements).enumerate() {
-        let yaka = s.ayar.elemanlar.get(ei).is_some_and(|e| e.yaka);
+        if ei != s.secili_eleman {
+            continue;
+        }
         for (ti, side) in [LineSide::Left, LineSide::Right].into_iter().enumerate() {
             let disa = if side == LineSide::Left { -1 } else { 1 };
             for (a, b) in e1.lines(side).iter().zip(e2.lines(side).iter()) {
@@ -2159,13 +2185,11 @@ fn olcu_tablosu(ui: &mut egui::Ui, s: &Durum, asil: &FormDocument) {
                 } else {
                     3
                 };
-                if !yaka {
-                    let t = &mut toplam[tur][ti];
-                    t.0 += a.rows;
-                    t.1 += b.rows;
-                    t.2 += a.stitches.abs();
-                    t.3 += b.stitches.abs();
-                }
+                let t = &mut toplam[tur][ti];
+                t.0 += a.rows;
+                t.1 += b.rows;
+                t.2 += a.stitches.abs();
+                t.3 += b.stitches.abs();
             }
         }
     }
@@ -2207,7 +2231,7 @@ fn olcu_tablosu(ui: &mut egui::Ui, s: &Durum, asil: &FormDocument) {
                     }
                 });
             ui.add_space(8.0);
-            ui.strong("Toplamlar (yaka hariç)");
+            ui.strong("Toplamlar (seçili eleman)");
             egui::Grid::new("olcu_toplam").striped(true).show(ui, |ui| {
                 for b in ["Bölüm", "Taraf", "May", "Boy cm", "İlmek", "En cm"] {
                     ui.strong(b);
@@ -2235,6 +2259,9 @@ fn olcu_tablosu(ui: &mut egui::Ui, s: &Durum, asil: &FormDocument) {
             });
             ui.add_space(8.0);
             for (ei, (e1, e2)) in asil.elements.iter().zip(&yeni.elements).enumerate() {
+                if ei != s.secili_eleman {
+                    continue;
+                }
                 let yaka = s.ayar.elemanlar.get(ei).is_some_and(|e| e.yaka);
                 let el_baslik = s
                     .ayar
@@ -2331,13 +2358,13 @@ fn onizleme(ui: &mut egui::Ui, s: &mut Durum, asil: &FormDocument) -> bool {
     let baz = s.ayar.baz;
     let isaretle = s.isaretle;
     for i in (0..6).filter(|&i| s.goster[i] || i == s.secili) {
-        let cizgiler = cizgi_noktalari(&liste[i].1);
+        let cizgiler = cizgi_noktalari(&liste[i].1, s.secili_eleman);
         let (x0, y0, x1, y1) = sinirlar(&cizgiler);
         if x0 <= x1 {
             sekiller.push((i, cizgiler, x0, y0, x1, y1));
         }
     }
-    let asil_cizgiler = cizgi_noktalari(&evaluate_document_geometry(asil));
+    let asil_cizgiler = cizgi_noktalari(&evaluate_document_geometry(asil), s.secili_eleman);
     let (ax0, ay0, ax1, ay1) = sinirlar(&asil_cizgiler);
     let gen = sekiller
         .iter()
@@ -2406,7 +2433,10 @@ fn onizleme(ui: &mut egui::Ui, s: &mut Durum, asil: &FormDocument) -> bool {
         let asil_doc = asil;
         let mm = asil_doc.header.input_format == InputFormat::Mm;
         let belgeler = asil_doc.elements.iter().zip(&yeni_doc.elements);
-        for ((d1, d2), eg) in belgeler.zip(&yeni_geo.elements) {
+        for (ei, ((d1, d2), eg)) in belgeler.zip(&yeni_geo.elements).enumerate() {
+            if ei != s.secili_eleman {
+                continue;
+            }
             for side in [LineSide::Left, LineSide::Right] {
                 let segs = if side == LineSide::Left {
                     &eg.left_segments
