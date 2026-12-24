@@ -1367,7 +1367,7 @@ fn satir_ayari(ui: &mut egui::Ui, s: &mut Durum) {
                                                     if ui
                                                         .add_enabled(
                                                             acik && serbest,
-                                                            egui::SmallButton::new("−"),
+                                                            • egui::Button::new("−").small(),
                                                         )
                                                         .clicked()
                                                     {
@@ -1379,7 +1379,7 @@ fn satir_ayari(ui: &mut egui::Ui, s: &mut Durum) {
                                                     if ui
                                                         .add_enabled(
                                                             acik && serbest,
-                                                            egui::SmallButton::new("+"),
+                                                            egui::Button::new("+").small(),
                                                         )
                                                         .clicked()
                                                     {
