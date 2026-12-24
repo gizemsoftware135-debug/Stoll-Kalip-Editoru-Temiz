@@ -1058,10 +1058,6 @@ fn fonksiyon_menusu(
             f.label_tr()
         }
     };
-    let kopya_var = ui.ctx().data(|d| {
-        d.get_temp::<bool>(egui::Id::new("beden_seti_kopya_var"))
-            .unwrap_or(false)
-    });
     let baslik = if kapanis { "Kapanış" } else { ad(mevcut) };
     let mut secildi = false;
     ui.menu_button(format!("{baslik} ▾"), |ui| {
@@ -1083,20 +1079,16 @@ fn fonksiyon_menusu(
         }
         ui.separator();
         let (ei, taraf, li) = anahtar;
+        let kenar_yazi = match mevcut {
+            LineFunction::Narrowing => "Reglan kenar özellikleri...",
+            LineFunction::Widening => "Artırma kenar özellikleri...",
+            _ => "Kenar özellikleri...",
+        };
         for (kod, yazi, acik) in [
             (1, "Yeni çizgiyi seçilenden önce ekle", true),
             (2, "Yeni çizgiyi sona ekle", true),
             (3, "Seçilen çizgiyi sil", !taban),
-            (4, "Kopyala", true),
-            (5, "Ekle+Yapıştır", kopya_var),
-            (6, "Üzerine Yapıştır", kopya_var && !taban && !kapanis),
-            (7, "Simetrik Ekle+Yapıştır", kopya_var),
-            (
-                8,
-                "Simetrik Üzerine Yapıştır",
-                kopya_var && !taban && !kapanis,
-            ),
-            (9, "Özellikler...", true),
+            (9, kenar_yazi, true),
             (10, "Özellikleri başka çizgiden al...", true),
             (11, "Satır Editörü...", !taban && !kapanis),
         ] {
@@ -1159,11 +1151,12 @@ fn satir_ayari(ui: &mut egui::Ui, s: &mut Durum) {
     ui.add_space(4.0);
 
     let filtre = s.filtre;
-    let yukseklik = (ui.available_height() * 0.72).max(220.0);
+    let yukseklik = ui.available_height().max(220.0);
 
     egui::ScrollArea::both()
         .id_salt("satir_ayari_tek")
         .max_height(yukseklik)
+        .auto_shrink([false, false])
         .show(ui, |ui| {
             for (ei, el) in doc.elements.iter().enumerate() {
                 let baslik = s
@@ -1824,6 +1817,7 @@ pub fn show(
     let pencere = egui::ViewportBuilder::default()
         .with_title("Beden Setiv2")
         .with_inner_size([1000.0, 600.0])
+        .with_maximized(true)
         .with_min_inner_size([640.0, 360.0])
         .with_window_level(if s.bekleyen.is_some() || s.arkada {
             egui::WindowLevel::Normal
@@ -1871,6 +1865,7 @@ pub fn show(
                     });
                     ui.separator();
                     ui.vertical(|ui| {
+                        ui.set_min_height(yukseklik);
                         ui.horizontal_wrapped(|ui| {
                             if ui
                                 .selectable_label(!s.tablo && !s.satir_sekme, "📐 Çizim")
