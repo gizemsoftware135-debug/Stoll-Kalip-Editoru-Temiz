@@ -113,6 +113,7 @@ struct Durum {
     goster: [bool; 6],
     secili: usize,
     secili_eleman: usize,
+    tum_elemanlar: bool,
     hiza: Hiza,
     zoom: f32,
     kaydir: egui::Vec2,
@@ -157,6 +158,7 @@ impl Default for Durum {
             goster: [false; 6],
             secili: 1,
             secili_eleman: 0,
+            tum_elemanlar: false,
             hiza: Hiza::Alt,
             zoom: 1.0,
             kaydir: egui::Vec2::ZERO,
@@ -1381,25 +1383,24 @@ fn satir_ayari(ui: &mut egui::Ui, s: &mut Durum) {
 
                                                 ui.horizontal(|ui| {
                                                     ui.spacing_mut().item_spacing.x = 2.0;
-                                                  if ui
-    .add_enabled(
-        acik && serbest,
-        egui::Button::new("−").small(),
-    )
-    .clicked()
-{
-    if !taban {
-        a.boy[beden] -= 1.0;
-    }
-    a.en[beden] -= 1.0 * isaret;
-}
-if ui
-    .add_enabled(
-        acik && serbest,
-        egui::Button::new("+").small(),
-    )
-    .clicked()
-
+                                                    if ui
+                                                        .add_enabled(
+                                                            acik && serbest,
+                                                            egui::Button::new("−").small(),
+                                                        )
+                                                        .clicked()
+                                                    {
+                                                        if !taban {
+                                                            a.boy[beden] -= 1.0;
+                                                        }
+                                                        a.en[beden] -= 1.0 * isaret;
+                                                    }
+                                                    if ui
+                                                        .add_enabled(
+                                                            acik && serbest,
+                                                            egui::Button::new("+").small(),
+                                                        )
+                                                        .clicked()
                                                     {
                                                         if !taban {
                                                             a.boy[beden] += 1.0;
@@ -1922,6 +1923,7 @@ pub fn show(
                         }
                         ui.horizontal_wrapped(|ui| {
                             ui.checkbox(&mut s.isaretle, "Değişenleri işaretle");
+                            ui.checkbox(&mut s.tum_elemanlar, "Tüm elemanları göster");
                             ui.label("Ek olarak göster:");
                             for i in 0..6 {
                                 let ad = egui::RichText::new(ADLAR[i]).color(RENKLER[i]).strong();
@@ -2122,14 +2124,19 @@ pub fn show(
     yeni_belgeler
 }
 
-fn cizgi_noktalari(g: &DocumentGeometry, eleman: usize) -> Vec<Vec<(f64, f64)>> {
+fn cizgi_noktalari_elemanlar(
+    g: &DocumentGeometry,
+    elemanlar: &[usize],
+) -> Vec<Vec<(f64, f64)>> {
     let mut cizgiler = Vec::new();
-    if let Some(eg) = g.elements.get(eleman) {
-        for seg in eg.left_segments.iter().chain(eg.right_segments.iter()) {
-            let mut c = vec![(seg.start_mm.x, seg.start_mm.y)];
-            c.extend(seg.polyline_mm.iter().map(|p| (p.x, p.y)));
-            c.push((seg.end_mm.x, seg.end_mm.y));
-            cizgiler.push(c);
+    for &eleman in elemanlar {
+        if let Some(eg) = g.elements.get(eleman) {
+            for seg in eg.left_segments.iter().chain(eg.right_segments.iter()) {
+                let mut c = vec![(seg.start_mm.x, seg.start_mm.y)];
+                c.extend(seg.polyline_mm.iter().map(|p| (p.x, p.y)));
+                c.push((seg.end_mm.x, seg.end_mm.y));
+                cizgiler.push(c);
+            }
         }
     }
     cizgiler
@@ -2354,17 +2361,22 @@ fn onizleme(ui: &mut egui::Ui, s: &mut Durum, asil: &FormDocument) -> bool {
     let Some((_, _, liste)) = &s.onbellek else {
         return false;
     };
+    let elemanlar: Vec<usize> = if s.tum_elemanlar {
+        (0..asil.elements.len()).collect()
+    } else {
+        vec![s.secili_eleman]
+    };
     let mut sekiller = Vec::new();
     let baz = s.ayar.baz;
     let isaretle = s.isaretle;
     for i in (0..6).filter(|&i| s.goster[i] || i == s.secili) {
-        let cizgiler = cizgi_noktalari(&liste[i].1, s.secili_eleman);
+        let cizgiler = cizgi_noktalari_elemanlar(&liste[i].1, &elemanlar);
         let (x0, y0, x1, y1) = sinirlar(&cizgiler);
         if x0 <= x1 {
             sekiller.push((i, cizgiler, x0, y0, x1, y1));
         }
     }
-    let asil_cizgiler = cizgi_noktalari(&evaluate_document_geometry(asil), s.secili_eleman);
+    let asil_cizgiler = cizgi_noktalari_elemanlar(&evaluate_document_geometry(asil), &elemanlar);
     let (ax0, ay0, ax1, ay1) = sinirlar(&asil_cizgiler);
     let gen = sekiller
         .iter()
@@ -2434,7 +2446,7 @@ fn onizleme(ui: &mut egui::Ui, s: &mut Durum, asil: &FormDocument) -> bool {
         let mm = asil_doc.header.input_format == InputFormat::Mm;
         let belgeler = asil_doc.elements.iter().zip(&yeni_doc.elements);
         for (ei, ((d1, d2), eg)) in belgeler.zip(&yeni_geo.elements).enumerate() {
-            if ei != s.secili_eleman {
+            if !elemanlar.contains(&ei) {
                 continue;
             }
             for side in [LineSide::Left, LineSide::Right] {
