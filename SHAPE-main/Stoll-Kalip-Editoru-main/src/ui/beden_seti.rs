@@ -1364,24 +1364,25 @@ fn satir_ayari(ui: &mut egui::Ui, s: &mut Durum) {
 
                                                 ui.horizontal(|ui| {
                                                     ui.spacing_mut().item_spacing.x = 2.0;
-                                                    if ui
-                                                        .add_enabled(
-                                                            acik && serbest,
-                                                            egui::SmallButton::new("−"),
-                                                        )
-                                                        .clicked()
-                                                    {
-                                                        if !taban {
-                                                            a.boy[beden] -= 1.0;
-                                                        }
-                                                        a.en[beden] -= 1.0 * isaret;
-                                                    }
-                                                    if ui
-                                                        .add_enabled(
-                                                            acik && serbest,
-                                                            egui::SmallButton::new("+"),
-                                                        )
-                                                        .clicked()
+                                                  if ui
+    .add_enabled(
+        acik && serbest,
+        egui::Button::new("−").small(),
+    )
+    .clicked()
+{
+    if !taban {
+        a.boy[beden] -= 1.0;
+    }
+    a.en[beden] -= 1.0 * isaret;
+}
+if ui
+    .add_enabled(
+        acik && serbest,
+        egui::Button::new("+").small(),
+    )
+    .clicked()
+
                                                     {
                                                         if !taban {
                                                             a.boy[beden] += 1.0;
