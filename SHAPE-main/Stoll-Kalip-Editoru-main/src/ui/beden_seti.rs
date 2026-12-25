@@ -55,6 +55,8 @@ struct ElemanAyar {
 
 #[derive(Clone, Default, PartialEq)]
 struct SatirAyar {
+    /// Kavis: basamak eni (reglan / artırma eni) korunur, tüm bedenlere uygulanır.
+    kavis: bool,
     boy: [f64; 6],
     en: [f64; 6],
     kademe_y: [f64; 6],
@@ -231,7 +233,13 @@ impl Durum {
 
     fn baz_guncelle(&mut self, yeni_baz: usize) {
         self.ayar.baz = yeni_baz;
-        self.ayar.satirlar.clear();
+        self.ayar.satirlar.retain(|_, a| a.kavis);
+        for a in self.ayar.satirlar.values_mut() {
+            *a = SatirAyar {
+                kavis: true,
+                ..Default::default()
+            };
+        }
         for el in &mut self.ayar.elemanlar {
             el.kaydir_x = [0.0; 6];
         }
@@ -451,7 +459,42 @@ fn grup_ac(adimlar: &mut Vec<CurveStep>) {
     *adimlar = yeni;
 }
 
-fn egri_ayarla(line: &mut LineSegment, hdr: &FormHeader, boy: i32, en: i32) {
+/// Basamak enine dokunmadan, yalnızca tekrar sayısını (faktör) değiştirir.
+/// Dönüş: (ende yapılan değişim, bunun boya etkisi).
+fn kavis_en_dagit(adimlar: &mut [CurveStep], fark: i32) -> (i32, i32) {
+    let art = fark.signum();
+    let mut kalan = fark.abs();
+    let mut d_boy = 0;
+    loop {
+        let mut ilerledi = false;
+        for a in adimlar.iter_mut().rev() {
+            let w = a.step_width.abs();
+            if w == 0 || w > kalan || a.factor < 1 || (art < 0 && a.factor == 1) {
+                continue;
+            }
+            a.factor += art;
+            d_boy += art * a.step_height;
+            kalan -= w;
+            ilerledi = true;
+        }
+        if !ilerledi {
+            break;
+        }
+    }
+    ((fark.abs() - kalan) * art, d_boy)
+}
+
+/// Düz (basamak listesi olmayan) satırda eni, mevcut kademe X'in katına yuvarlar.
+fn kademeye_yuvarla(en: i32, kademe_x: i32) -> i32 {
+    let w = kademe_x.abs();
+    if w <= 1 || en == 0 {
+        return en;
+    }
+    let kat = (f64::from(en.abs()) / f64::from(w)).round().max(1.0) as i32;
+    kat * w * en.signum()
+}
+
+fn egri_ayarla(line: &mut LineSegment, hdr: &FormHeader, boy: i32, en: i32, kavis: bool) {
     let (eski_boy, eski_en) = (line.rows, line.stitches);
     if boy == eski_boy && en == eski_en {
         return;
@@ -465,8 +508,17 @@ fn egri_ayarla(line: &mut LineSegment, hdr: &FormHeader, boy: i32, en: i32) {
         eski_en.signum()
     };
     grup_ac(&mut egri.steps);
-    let d_boy = egri_dagit(&mut egri.steps, boy - eski_boy, true, 1);
-    let d_en = egri_dagit(&mut egri.steps, en.abs() - eski_en.abs(), false, yon);
+    let en_fark = en.abs() - eski_en.abs();
+    let (d_boy, d_en) = if kavis {
+        // Önce en: basamak eni aynı kalır. Sonra kalan boy farkı basamak boylarına.
+        let (d_en, ek_boy) = kavis_en_dagit(&mut egri.steps, en_fark);
+        let kalan_boy = boy - eski_boy - ek_boy;
+        let d_boy = ek_boy + egri_dagit(&mut egri.steps, kalan_boy, true, 1);
+        (d_boy, d_en)
+    } else {
+        let d_boy = egri_dagit(&mut egri.steps, boy - eski_boy, true, 1);
+        (d_boy, egri_dagit(&mut egri.steps, en_fark, false, yon))
+    };
     line.rows = eski_boy + d_boy;
     line.stitches = (eski_en.abs() + d_en) * yon;
     let taban = hdr.density_base_mm.max(1.0);
@@ -508,7 +560,7 @@ fn satir_farklari(doc: &mut FormDocument, beden: usize, ayar: &Ayar) {
                     line.stitches + en.round() as i32,
                 )
             };
-            egri_ayarla(line, &hdr, may.max(0), ilmek);
+            egri_ayarla(line, &hdr, may.max(0), ilmek, a.kavis);
         } else if boy != 0.0 || en != 0.0 {
             if mm_modu {
                 line.height_mm = (line.height_mm + boy).max(0.0);
@@ -517,6 +569,9 @@ fn satir_farklari(doc: &mut FormDocument, beden: usize, ayar: &Ayar) {
             } else {
                 line.rows = (line.rows + boy.round() as i32).max(0);
                 line.stitches += en.round() as i32;
+                if a.kavis {
+                    line.stitches = kademeye_yuvarla(line.stitches, line.step_x);
+                }
                 recalc_line_from_stitches_and_rows_for_side(line, &hdr, side);
             }
             auto_detect_line_function_in_context(
@@ -701,7 +756,12 @@ fn olcekle(asil: &FormDocument, beden: usize, ayar: &Ayar) -> FormDocument {
             let taban: Vec<bool> = (0..el.lines(side).len())
                 .map(|li| el.is_base_line_row(side, li))
                 .collect();
+            let taraf = u8::from(side == LineSide::Right);
             for (li, line) in el.lines_mut(side).iter_mut().enumerate() {
+                let kavis = ayar
+                    .satirlar
+                    .get(&(ei, taraf, li))
+                    .is_some_and(|a| a.kavis);
                 let yon = if mm_modu {
                     line.width_mm * disa
                 } else {
@@ -724,7 +784,7 @@ fn olcekle(asil: &FormDocument, beden: usize, ayar: &Ayar) -> FormDocument {
                         let taban = hdr.density_base_mm.max(1.0);
                         let may = (line.height_mm * ly * hdr.density_y / taban).round() as i32;
                         let ilmek = (line.width_mm * lx * hdr.density_x / taban).round() as i32;
-                        egri_ayarla(line, &hdr, may, ilmek);
+                        egri_ayarla(line, &hdr, may, ilmek, kavis);
                     } else if ly != 1.0 || lx != 1.0 {
                         line.height_mm *= ly;
                         line.width_mm *= lx;
@@ -734,8 +794,13 @@ fn olcekle(asil: &FormDocument, beden: usize, ayar: &Ayar) -> FormDocument {
                     let boy = yuv[tur][0].al(line.rows, ly * ky);
                     let en = yuv[tur][1].al(line.stitches, lx * kx);
                     if line.is_curve() {
-                        egri_ayarla(line, &hdr, boy, en);
+                        egri_ayarla(line, &hdr, boy, en, kavis);
                     } else if boy != line.rows || en != line.stitches {
+                        let en = if kavis {
+                            kademeye_yuvarla(en, line.step_x)
+                        } else {
+                            en
+                        };
                         line.rows = boy;
                         line.stitches = en;
                         recalc_line_from_stitches_and_rows_for_side(line, &hdr, side);
@@ -1248,6 +1313,7 @@ fn satir_ayari(ui: &mut egui::Ui, s: &mut Durum) {
                                         .show(ui, |ui| {
                                             for b in [
                                                 "No",
+                                                "Kavis",
                                                 if mm { "Boy mm" } else { "Boy (may)" },
                                                 if mm { "En mm" } else { "En (ilmek)" },
                                                 "Kademe Y",
@@ -1303,6 +1369,14 @@ fn satir_ayari(ui: &mut egui::Ui, s: &mut Durum) {
                                                 };
 
                                                 ui.label(line.index.to_string());
+                                                ui.add_enabled(
+                                                    serbest && !taban,
+                                                    egui::Checkbox::without_text(&mut a.kavis),
+                                                )
+                                                .on_hover_text(
+                                                    "Reglan / artırma basamak eni korunur \
+                                                     (tüm bedenler)",
+                                                );
                                                 hucre(ui, boy, &mut a.boy[beden], serbest && !taban);
 
                                                 let mut en_fark = 0.0;
