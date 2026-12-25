@@ -2200,7 +2200,15 @@ fn show_lines_grid_for_side(
                                     | LineCol::WidthNarrow
                                     | LineCol::WidthFadeOut
                             );
-                            if sayisal && editable && !is_editing {
+                            // Kavisli reglan / artırma satırında Boy ve En.
+                            let kavisli = has_curve
+                                && matches!(func_id, 1 | 2)
+                                && matches!(col, LineCol::Rows | LineCol::Stitches)
+                                && !is_base_row
+                                && !is_closing
+                                && !is_mm
+                                && !read_only_mirrored;
+                            if sayisal && (editable || kavisli) && !is_editing {
                                 let x_sign = doc
                                     .elements
                                     .get(elem_idx)
@@ -2415,6 +2423,48 @@ fn show_lines_grid_for_side(
                         flush_active_grid_edit(doc, undo, state);
                     }
                     if let Some((satir, sutun, deger)) = adim_istegi {
+                        let kavisli_satir = doc
+                            .elements
+                            .get(elem_idx)
+                            .and_then(|e| e.lines(side).get(satir))
+                            .filter(|l| {
+                                l.curve.as_ref().is_some_and(|c| !c.steps.is_empty())
+                                    && matches!(l.function.to_id(), 1 | 2)
+                                    && matches!(sutun, LineCol::Rows | LineCol::Stitches)
+                            })
+                            .map(|l| {
+                                let eski = if sutun == LineCol::Rows {
+                                    f64::from(l.rows)
+                                } else {
+                                    f64::from(l.stitches)
+                                };
+                                eski
+                            });
+                        if kavisli_satir.is_some() {
+                            // Gösterilen değer arttı mı, azaldı mı?
+                            let x_sign = knitting_x_sign_for_element(
+                                sign_mode,
+                                side,
+                                &doc.elements[elem_idx],
+                            );
+                            let line = &doc.elements[elem_idx].lines(side)[satir];
+                            let gorunen = format_line_cell(
+                                line, sutun, false, unit_cm, x_sign, true, false,
+                            );
+                            let arti = deger.parse::<f64>().unwrap_or(0.0)
+                                > gorunen.trim().replace(',', ".").parse::<f64>().unwrap_or(0.0);
+                            let mut yon = if arti { 1 } else { -1 };
+                            if sutun == LineCol::Stitches {
+                                yon *= x_sign * line.stitches.signum();
+                            }
+                            let onceki = doc.clone();
+                            let line = &mut doc.elements[elem_idx].lines_mut(side)[satir];
+                            if kavis_adim(line, sutun, yon) {
+                                auto_sync_closing_lines(doc);
+                                doc.dirty = true;
+                                undo.push(tr_en("Kavis adımı", "Curve step"), &onceki);
+                            }
+                        } else {
                         commit_line_cell_edit(
                             doc,
                             undo,
@@ -2427,6 +2477,7 @@ fn show_lines_grid_for_side(
                             unit_cm,
                             (state.directive_narrowing, state.directive_widening),
                         );
+                        }
                     }
                     if cancel_edit {
                         if let Some(orig_doc) =
@@ -4946,6 +4997,70 @@ pub fn flush_active_grid_edit(doc: &mut FormDocument, undo: &mut UndoStack, stat
     } else {
         commit_marker_cell_edit(doc, undo, elem_idx, side, row_i, col_i, &buf, state.grid_unit_cm);
     }
+}
+
+/// Kavisli satırda boyu 1 may ya da eni 1 basamak değiştirir. Basamak eni bozulmaz.
+/// `yon`: +1 büyüt, -1 küçült (mutlak değer olarak).
+fn kavis_adim(line: &mut LineSegment, sutun: LineCol, yon: i32) -> bool {
+    let Some(mut egri) = line.curve.clone() else {
+        return false;
+    };
+    // Sondan başlayarak tek bir basamağın boyunu 1 değiştirir.
+    macro_rules! boy_adimi {
+        ($d:expr) => {{
+            let bulunan = egri
+                .steps
+                .iter()
+                .rposition(|a| a.group_factor <= 1 && a.factor >= 1 && a.step_height + $d >= 1);
+            if let Some(i) = bulunan {
+                if egri.steps[i].factor > 1 {
+                    let mut tek = egri.steps[i].clone();
+                    egri.steps[i].factor -= 1;
+                    tek.factor = 1;
+                    tek.step_height += $d;
+                    egri.steps.insert(i + 1, tek);
+                } else {
+                    egri.steps[i].step_height += $d;
+                }
+                true
+            } else {
+                false
+            }
+        }};
+    }
+    if sutun == LineCol::Rows {
+        if !boy_adimi!(yon) {
+            return false;
+        }
+        line.rows += yon;
+    } else {
+        if line.stitches == 0 {
+            return false;
+        }
+        let Some(i) = egri.steps.iter().rposition(|a| {
+            a.step_width != 0 && a.group_factor <= 1 && a.factor + yon >= 1
+        }) else {
+            return false;
+        };
+        let (w, h) = (egri.steps[i].step_width.abs(), egri.steps[i].step_height);
+        egri.steps[i].factor += yon;
+        line.stitches += yon * w * line.stitches.signum();
+        // Toplam boy aynı kalsın: eklenen / çıkan boyu diğer basamaklardan dengele.
+        let mut kalan = -yon * h;
+        while kalan != 0 {
+            if !boy_adimi!(kalan.signum()) {
+                break;
+            }
+            kalan -= kalan.signum();
+        }
+        line.rows -= kalan;
+    }
+    for (n, adim) in egri.steps.iter_mut().enumerate() {
+        adim.index = n as i32 + 1;
+    }
+    line.curve = Some(egri);
+    line.curve_meta = None;
+    true
 }
 
 fn commit_line_cell_edit(
