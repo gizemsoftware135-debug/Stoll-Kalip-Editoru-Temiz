@@ -99,7 +99,7 @@ impl KavisTur {
 
 #[derive(Clone, Default, PartialEq)]
 struct SatirAyar {
-    /// Kavis tipi ve en basamak (iğne, 0 = 1). Tüm bedenlere uygulanır.
+    /// Kavis tipi ve en basamak (iğne, 0 = tablodaki Kademe X). Tüm bedenlere uygulanır.
     kavis: KavisTur,
     basamak: i32,
     boy: [f64; 6],
@@ -660,7 +660,7 @@ fn satir_farklari(doc: &mut FormDocument, beden: usize, ayar: &Ayar) {
 }
 
 /// Seçilen eğri tipine göre satırın basamaklarını yeniden kurar.
-fn kavis_sekilleri(doc: &mut FormDocument, ayar: &Ayar) {
+fn kavis_sekilleri(doc: &mut FormDocument, asil: &FormDocument, beden: usize, ayar: &Ayar) {
     // Basamağı olmayan satırlar için kalıptaki bir kavis şablon alınır.
     let sablon = doc
         .elements
@@ -706,7 +706,21 @@ fn kavis_sekilleri(doc: &mut FormDocument, ayar: &Ayar) {
             ornek.fade_out_width = son.unwrap_or(0);
         }
         // En basamak sabit; may yetmezse gereken en küçük değere büyütülür.
-        let w = a.basamak.max(1).max((en + boy - 1) / boy);
+        // Tablodaki X genişliği: baz kalıbın Kademe X'i + bu bedenin farkı.
+        let tablo_x = asil
+            .elements
+            .get(ei)
+            .and_then(|e| e.lines(side).get(li))
+            .map_or(line.step_x, |l| l.step_x);
+        let tablo_x = (tablo_x + a.kademe_x[beden].round() as i32).abs();
+        let istenen = if a.basamak > 0 {
+            a.basamak
+        } else if tablo_x > 0 {
+            tablo_x
+        } else {
+            ornek.step_width.abs()
+        };
+        let w = istenen.max(1).max((en + boy - 1) / boy);
         let n = (en + w - 1) / w;
         let yon = line.stitches.signum();
         let (mut onceki_boy, mut onceki_en) = (0, 0);
@@ -747,6 +761,7 @@ fn kavis_sekilleri(doc: &mut FormDocument, ayar: &Ayar) {
             }
         }
         egri.steps = adimlar;
+        line.step_x = w * yon;
         line.curve = Some(egri);
         line.curve_meta = None;
     }
@@ -957,7 +972,7 @@ fn olcekle(asil: &FormDocument, beden: usize, ayar: &Ayar) -> FormDocument {
         }
     }
     satir_farklari(&mut doc, beden, ayar);
-    kavis_sekilleri(&mut doc, ayar);
+    kavis_sekilleri(&mut doc, asil, beden, ayar);
     sync_all_mirrored_elements(&mut doc);
     auto_sync_closing_lines(&mut doc);
     sync_all_endline_elements(&mut doc, &bitis_mesafeleri);
@@ -1538,17 +1553,20 @@ fn satir_ayari(ui: &mut egui::Ui, s: &mut Durum) {
                                                             }
                                                         });
                                                         if a.kavis.sekil() {
-                                                            if a.basamak == 0 {
-                                                                a.basamak = 1;
-                                                            }
                                                             ui.add(
                                                                 egui::DragValue::new(
                                                                     &mut a.basamak,
                                                                 )
-                                                                .range(1..=50)
-                                                                .prefix("En: "),
+                                                                .range(0..=50)
+                                                                .custom_formatter(|v, _| {
+                                                                    if v == 0.0 {
+                                                                        "En: tablo X".to_owned()
+                                                                    } else {
+                                                                        format!("En: {v}")
+                                                                    }
+                                                                }),
                                                             )
-                                                            .on_hover_text("En basamak (iğne)");
+                                                            .on_hover_text("En basamak (iğne). 0 = tablodaki X");
                                                         }
                                                     });
                                                 });
