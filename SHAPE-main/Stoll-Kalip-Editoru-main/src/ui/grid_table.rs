@@ -242,6 +242,17 @@ fn apply_size_set_request(
         TableMode::RightLines
     };
     state.select_single_row(row);
+    // Beden Seti'nde birden çok satır seçildiyse (sil / kopyala) hepsini seç.
+    let satir_sayisi = doc.elements[elem].lines(side).len();
+    let toplu = ctx.data_mut(|d| {
+        let id = egui::Id::new("beden_seti_secili_satirlar");
+        let v = d.get_temp::<Vec<usize>>(id);
+        d.remove::<Vec<usize>>(id);
+        v
+    });
+    if let Some(toplu) = toplu.filter(|v| !v.is_empty() && (code == 3 || code == 4)) {
+        state.selected_rows = toplu.into_iter().filter(|&r| r < satir_sayisi).collect();
+    }
     let action = match code {
         1 => AppAction::InsertLineBefore,
         2 => AppAction::AppendLine,
