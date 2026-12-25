@@ -4,7 +4,7 @@
 use std::path::PathBuf;
 
 // PAROLAYI BURADAN DEĞİŞTİR
-const PAROLA: &str = "1234";
+const PAROLA: &str = "Desenciisa1234";
 
 /// Lisans varsa ya da doğru parola girilirse true döner. Vazgeçilirse false.
 pub fn kontrol() -> bool {
