@@ -1599,6 +1599,8 @@ fn show_lines_grid_for_side(
                     let mut live_preview_edit: Option<(usize, LineCol, String)> = None;
                     let mut pending_start_edit: Option<(usize, usize, String)> = None;
                     let mut cancel_edit = false;
+                    // − / + butonuna basılan hücre: (sıra, sütun, yeni değer)
+                    let mut adim_istegi: Option<(usize, LineCol, String)> = None;
                     let mut flush_pending = false;
                     let edit_init_id = ui.id().with(("lines_grid_edit_focused_cell", side as u8));
                     let live_snap_id = ui.id().with(("lines_grid_live_snap", side as u8));
@@ -2186,6 +2188,79 @@ fn show_lines_grid_for_side(
                                 );
                             }
 
+                            // Sayısal hücrelerde − / + butonları (solda).
+                            let sayisal = matches!(
+                                col,
+                                LineCol::Rows
+                                    | LineCol::Stitches
+                                    | LineCol::StepY
+                                    | LineCol::StepX
+                                    | LineCol::Factor
+                                    | LineCol::Group
+                                    | LineCol::WidthNarrow
+                                    | LineCol::WidthFadeOut
+                            );
+                            if sayisal && editable && !is_editing {
+                                let x_sign = doc
+                                    .elements
+                                    .get(elem_idx)
+                                    .map(|el| knitting_x_sign_for_element(sign_mode, side, el))
+                                    .unwrap_or_else(|| {
+                                        knitting_x_sign(sign_mode, side, ElementType::BasicShape)
+                                    });
+                                let metin = format_line_cell(
+                                    line_snap,
+                                    col,
+                                    is_mm,
+                                    unit_cm,
+                                    x_sign,
+                                    has_curve,
+                                    is_base_row,
+                                );
+                                let duz = metin.trim().replace(',', ".");
+                                let deger = if duz.is_empty() {
+                                    Some(0.0)
+                                } else {
+                                    duz.parse::<f64>().ok()
+                                };
+                                if let Some(deger) = deger {
+                                    // Ondalıklı (cm / mm) değerde adım 0.1
+                                    let ondalik = duz.split_once('.').map_or(0, |(_, k)| k.len());
+                                    let adim = if ondalik > 0 { 0.1 } else { 1.0 };
+                                    let bw = (w * 0.24).clamp(10.0, 16.0);
+                                    for (n, etiket, yon) in [(0, "−", -1.0), (1, "+", 1.0)] {
+                                        let br = Rect::from_min_size(
+                                            pos2(cell_r.left() + 1.0 + n as f32 * bw, y + 2.0),
+                                            vec2(bw - 1.0, row_h - 4.0),
+                                        );
+                                        let b = ui.interact(
+                                            br,
+                                            ui.id().with(("hucre_adim", side as u8, r, vis_ci, n)),
+                                            Sense::click(),
+                                        );
+                                        let zemin = if b.hovered() {
+                                            colors::WIN_BLUE_HOVER
+                                        } else {
+                                            Color32::from_rgb(0xE2, 0xE8, 0xF0)
+                                        };
+                                        painter.rect_filled(br, CornerRadius::same(2), zemin);
+                                        painter.text(
+                                            br.center(),
+                                            Align2::CENTER_CENTER,
+                                            etiket,
+                                            egui::FontId::proportional(13.0),
+                                            colors::TEXT_BLACK,
+                                        );
+                                        if b.clicked() {
+                                            let yeni = deger + yon * adim;
+                                            adim_istegi =
+                                                Some((r, col, format!("{yeni:.ondalik$}")));
+                                            flush_pending = true;
+                                        }
+                                    }
+                                }
+                            }
+
                             cx += w;
                         }
                     }
@@ -2338,6 +2413,20 @@ fn show_lines_grid_for_side(
 
                     if flush_pending {
                         flush_active_grid_edit(doc, undo, state);
+                    }
+                    if let Some((satir, sutun, deger)) = adim_istegi {
+                        commit_line_cell_edit(
+                            doc,
+                            undo,
+                            elem_idx,
+                            side,
+                            satir,
+                            sutun,
+                            &deger,
+                            sign_mode,
+                            unit_cm,
+                            (state.directive_narrowing, state.directive_widening),
+                        );
                     }
                     if cancel_edit {
                         if let Some(orig_doc) =
