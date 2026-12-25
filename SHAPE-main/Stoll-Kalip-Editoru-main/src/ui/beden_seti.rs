@@ -53,10 +53,55 @@ struct ElemanAyar {
     ayri: bool,
 }
 
+#[derive(Clone, Copy, Default, PartialEq)]
+enum KavisTur {
+    #[default]
+    Yok,
+    Koru,
+    Dikey,
+    Oval,
+    S,
+    J,
+}
+
+impl KavisTur {
+    const HEPSI: [KavisTur; 6] = [Self::Yok, Self::Koru, Self::Dikey, Self::Oval, Self::S, Self::J];
+
+    fn ad(self) -> &'static str {
+        match self {
+            Self::Yok => "—",
+            Self::Koru => "Eni koru",
+            Self::Dikey => "Dikey",
+            Self::Oval => "Oval",
+            Self::S => "S eğrisi",
+            Self::J => "J eğrisi",
+        }
+    }
+
+    /// t: boy oranı (0..1), dönüş: en oranı (0..1).
+    fn oran(self, t: f64) -> f64 {
+        match self {
+            // Yatık başlar, dikey biter.
+            Self::Dikey => (1.0 - (1.0 - t).powi(2)).max(0.0).sqrt(),
+            // Dikey başlar, yatık biter.
+            Self::Oval => 1.0 - (1.0 - t * t).max(0.0).sqrt(),
+            Self::S => (1.0 - (std::f64::consts::PI * t).cos()) / 2.0,
+            // Hafif kavis: boy basamakları yukarı doğru büyür.
+            Self::J => 1.6 * t - 0.6 * t * t,
+            Self::Yok | Self::Koru => t,
+        }
+    }
+
+    fn sekil(self) -> bool {
+        !matches!(self, Self::Yok | Self::Koru)
+    }
+}
+
 #[derive(Clone, Default, PartialEq)]
 struct SatirAyar {
-    /// Kavis: basamak eni (reglan / artırma eni) korunur, tüm bedenlere uygulanır.
-    kavis: bool,
+    /// Kavis tipi ve en basamak (iğne, 0 = tablodaki Kademe X). Tüm bedenlere uygulanır.
+    kavis: KavisTur,
+    basamak: i32,
     boy: [f64; 6],
     en: [f64; 6],
     kademe_y: [f64; 6],
@@ -233,10 +278,11 @@ impl Durum {
 
     fn baz_guncelle(&mut self, yeni_baz: usize) {
         self.ayar.baz = yeni_baz;
-        self.ayar.satirlar.retain(|_, a| a.kavis);
+        self.ayar.satirlar.retain(|_, a| a.kavis != KavisTur::Yok);
         for a in self.ayar.satirlar.values_mut() {
             *a = SatirAyar {
-                kavis: true,
+                kavis: a.kavis,
+                basamak: a.basamak,
                 ..Default::default()
             };
         }
@@ -507,6 +553,12 @@ fn egri_ayarla(line: &mut LineSegment, hdr: &FormHeader, boy: i32, en: i32, kavi
     } else {
         eski_en.signum()
     };
+    let kavis = kavis
+        || (line.step_x == 0
+            && matches!(
+                line.function,
+                LineFunction::Narrowing | LineFunction::Widening
+            ));
     grup_ac(&mut egri.steps);
     let en_fark = en.abs() - eski_en.abs();
     let (d_boy, d_en) = if kavis {
@@ -560,7 +612,7 @@ fn satir_farklari(doc: &mut FormDocument, beden: usize, ayar: &Ayar) {
                     line.stitches + en.round() as i32,
                 )
             };
-            egri_ayarla(line, &hdr, may.max(0), ilmek, a.kavis);
+            egri_ayarla(line, &hdr, may.max(0), ilmek, a.kavis == KavisTur::Koru);
         } else if boy != 0.0 || en != 0.0 {
             if mm_modu {
                 line.height_mm = (line.height_mm + boy).max(0.0);
@@ -569,7 +621,7 @@ fn satir_farklari(doc: &mut FormDocument, beden: usize, ayar: &Ayar) {
             } else {
                 line.rows = (line.rows + boy.round() as i32).max(0);
                 line.stitches += en.round() as i32;
-                if a.kavis {
+                if a.kavis == KavisTur::Koru {
                     line.stitches = kademeye_yuvarla(line.stitches, line.step_x);
                 }
                 recalc_line_from_stitches_and_rows_for_side(line, &hdr, side);
@@ -610,6 +662,128 @@ fn satir_farklari(doc: &mut FormDocument, beden: usize, ayar: &Ayar) {
         if let Some(y) = &a.yorum[beden] {
             line.comment = y.clone();
         }
+    }
+}
+
+/// Seçilen eğri tipine göre satırın basamaklarını yeniden kurar.
+fn kavis_sekilleri(doc: &mut FormDocument, asil: &FormDocument, beden: usize, ayar: &Ayar) {
+    // Basamağı olmayan satırlar için kalıptaki bir kavis şablon alınır.
+    let sablon = doc
+        .elements
+        .iter()
+        .flat_map(|e| {
+            e.lines(LineSide::Left)
+                .iter()
+                .chain(e.lines(LineSide::Right).iter())
+        })
+        .find(|l| l.curve.as_ref().is_some_and(|c| !c.steps.is_empty()))
+        .and_then(|l| l.curve.clone());
+
+    for (&(ei, taraf, li), a) in &ayar.satirlar {
+        if !a.kavis.sekil() {
+            continue;
+        }
+        let side = if taraf == 0 {
+            LineSide::Left
+        } else {
+            LineSide::Right
+        };
+        let Some(line) = doc
+            .elements
+            .get_mut(ei)
+            .and_then(|e| e.lines_mut(side).get_mut(li))
+        else {
+            continue;
+        };
+        let (boy, en) = (line.rows, line.stitches.abs());
+        if boy <= 0 || en == 0 {
+            continue;
+        }
+        let kendi = line.curve.clone().filter(|c| !c.steps.is_empty());
+        let kendi_var = kendi.is_some();
+        let Some(mut egri) = kendi.or_else(|| sablon.clone()) else {
+            continue;
+        };
+        let mut ornek = egri.steps[0].clone();
+        if !kendi_var {
+            let (dar, son) = genislikler(line);
+            ornek.narrowing_width = dar.unwrap_or(0);
+            ornek.widening_width = dar.unwrap_or(1);
+            ornek.fade_out_width = son.unwrap_or(0);
+        }
+        // En basamak sabit; may yetmezse gereken en küçük değere büyütülür.
+        // Tablodaki X genişliği: baz kalıbın Kademe X'i + bu bedenin farkı.
+        let tablo_x = asil
+            .elements
+            .get(ei)
+            .and_then(|e| e.lines(side).get(li))
+            .map_or(line.step_x, |l| l.step_x);
+        let tablo_x = (tablo_x + a.kademe_x[beden].round() as i32).abs();
+        // X eni 0 ise: kavis tablosunda en çok kullanılan basamak eni.
+        let kavis_tablosu_x = asil
+            .elements
+            .get(ei)
+            .and_then(|e| e.lines(side).get(li))
+            .and_then(|l| l.curve.as_ref())
+            .and_then(|c| {
+                let mut sayac: BTreeMap<i32, i32> = BTreeMap::new();
+                for adim in c.steps.iter().filter(|x| x.step_width != 0) {
+                    *sayac.entry(adim.step_width.abs()).or_default() +=
+                        adim.factor.max(1) * adim.group_factor.max(1);
+                }
+                sayac.into_iter().max_by_key(|&(_, adet)| adet).map(|(en, _)| en)
+            });
+        let istenen = if a.basamak > 0 {
+            a.basamak
+        } else if tablo_x > 0 {
+            tablo_x
+        } else {
+            kavis_tablosu_x.unwrap_or_else(|| ornek.step_width.abs())
+        };
+        let w = istenen.max(1).max((en + boy - 1) / boy);
+        let n = (en + w - 1) / w;
+        let yon = line.stitches.signum();
+        let (mut onceki_boy, mut onceki_en) = (0, 0);
+        let mut adimlar: Vec<CurveStep> = Vec::new();
+        for i in 1..=n {
+            let x = (i * w).min(en);
+            // Eğrinin tersi: bu ene hangi boy oranında ulaşılır?
+            let hedef = f64::from(x) / f64::from(en);
+            let (mut alt, mut ust) = (0.0_f64, 1.0_f64);
+            for _ in 0..40 {
+                let orta = (alt + ust) / 2.0;
+                if a.kavis.oran(orta) < hedef {
+                    alt = orta;
+                } else {
+                    ust = orta;
+                }
+            }
+            let y = if i == n {
+                boy
+            } else {
+                ((f64::from(boy) * ust).round() as i32).clamp(onceki_boy + 1, boy - (n - i))
+            };
+            let (h, g) = (y - onceki_boy, (x - onceki_en) * yon);
+            (onceki_boy, onceki_en) = (y, x);
+            match adimlar.last_mut() {
+                Some(son) if son.step_height == h && son.step_width == g => son.factor += 1,
+                _ => {
+                    let mut adim = ornek.clone();
+                    adim.index = adimlar.len() as i32 + 1;
+                    adim.tag_id = adim.index;
+                    adim.factor = 1;
+                    adim.group_factor = 1;
+                    adim.group_tag_id = 0;
+                    adim.step_height = h;
+                    adim.step_width = g;
+                    adimlar.push(adim);
+                }
+            }
+        }
+        egri.steps = adimlar;
+        line.step_x = w * yon;
+        line.curve = Some(egri);
+        line.curve_meta = None;
     }
 }
 
@@ -761,7 +935,7 @@ fn olcekle(asil: &FormDocument, beden: usize, ayar: &Ayar) -> FormDocument {
                 let kavis = ayar
                     .satirlar
                     .get(&(ei, taraf, li))
-                    .is_some_and(|a| a.kavis);
+                    .is_some_and(|a| a.kavis == KavisTur::Koru);
                 let yon = if mm_modu {
                     line.width_mm * disa
                 } else {
@@ -818,6 +992,7 @@ fn olcekle(asil: &FormDocument, beden: usize, ayar: &Ayar) -> FormDocument {
         }
     }
     satir_farklari(&mut doc, beden, ayar);
+    kavis_sekilleri(&mut doc, asil, beden, ayar);
     sync_all_mirrored_elements(&mut doc);
     auto_sync_closing_lines(&mut doc);
     sync_all_endline_elements(&mut doc, &bitis_mesafeleri);
@@ -1322,7 +1497,7 @@ fn satir_ayari(ui: &mut egui::Ui, s: &mut Durum) {
                                                 "Kalan Y",
                                                 "Kalan X",
                                                 "Genişlik",
-                                                "Söndürme",
+                                                "Kenarlar",
                                                 "Fonksiyon",
                                                 "Grup",
                                                 "Açıklama",
@@ -1369,14 +1544,52 @@ fn satir_ayari(ui: &mut egui::Ui, s: &mut Durum) {
                                                 };
 
                                                 ui.label(line.index.to_string());
-                                                ui.add_enabled(
-                                                    serbest && !taban,
-                                                    egui::Checkbox::without_text(&mut a.kavis),
-                                                )
-                                                .on_hover_text(
-                                                    "Reglan / artırma basamak eni korunur \
-                                                     (tüm bedenler)",
-                                                );
+                                                ui.add_enabled_ui(serbest && !taban, |ui| {
+                                                    ui.horizontal(|ui| {
+                                                        // Ana grid'deki Çizgi editörünü açar (kod 11).
+                                                        if ui
+                                                            .button("✏")
+                                                            .on_hover_text("Çizgi editörünü aç")
+                                                            .clicked()
+                                                        {
+                                                            // Editörde yapılan basamaklar ezilmesin.
+                                                            a.kavis = KavisTur::Koru;
+                                                            s.grid_istegi =
+                                                                Some((ei, taraf as u8, li, 11));
+                                                            dokunulan = Some(ei);
+                                                        }
+                                                        egui::ComboBox::from_id_salt((
+                                                            "kavis", anahtar,
+                                                        ))
+                                                        .width(80.0)
+                                                        .selected_text(a.kavis.ad())
+                                                        .show_ui(ui, |ui| {
+                                                            for k in KavisTur::HEPSI {
+                                                                ui.selectable_value(
+                                                                    &mut a.kavis,
+                                                                    k,
+                                                                    k.ad(),
+                                                                );
+                                                            }
+                                                        });
+                                                        if a.kavis.sekil() {
+                                                            ui.add(
+                                                                egui::DragValue::new(
+                                                                    &mut a.basamak,
+                                                                )
+                                                                .range(0..=50)
+                                                                .custom_formatter(|v, _| {
+                                                                    if v == 0.0 {
+                                                                        "En: tablo X".to_owned()
+                                                                    } else {
+                                                                        format!("En: {v}")
+                                                                    }
+                                                                }),
+                                                            )
+                                                            .on_hover_text("En basamak (iğne). 0 = tablodaki X");
+                                                        }
+                                                    });
+                                                });
                                                 hucre(ui, boy, &mut a.boy[beden], serbest && !taban);
 
                                                 let mut en_fark = 0.0;
