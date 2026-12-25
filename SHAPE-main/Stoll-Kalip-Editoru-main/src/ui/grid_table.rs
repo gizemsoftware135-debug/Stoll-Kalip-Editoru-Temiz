@@ -2208,7 +2208,7 @@ fn show_lines_grid_for_side(
                                 && !is_closing
                                 && !is_mm
                                 && !read_only_mirrored;
-                            if sayisal && (editable || kavisli) && !is_editing {
+                            if sayisal && (editable || kavisli) && !is_closing && !is_editing {
                                 let x_sign = doc
                                     .elements
                                     .get(elem_idx)
@@ -2260,7 +2260,14 @@ fn show_lines_grid_for_side(
                                             colors::TEXT_BLACK,
                                         );
                                         if b.clicked() {
-                                            let yeni = deger + yon * adim;
+                                            // İşarete değil sayıya bakılır: + sayıyı büyütür, − küçültür
+                                            // (-250 için + → -251, − → -249).
+                                            let buyukluk = (deger.abs() + yon * adim).max(0.0);
+                                            let yeni = if deger < 0.0 {
+                                                -buyukluk
+                                            } else {
+                                                buyukluk
+                                            };
                                             adim_istegi =
                                                 Some((r, col, format!("{yeni:.ondalik$}")));
                                             flush_pending = true;
@@ -2451,12 +2458,14 @@ fn show_lines_grid_for_side(
                             let gorunen = format_line_cell(
                                 line, sutun, false, unit_cm, x_sign, true, false,
                             );
-                            let arti = deger.parse::<f64>().unwrap_or(0.0)
-                                > gorunen.trim().replace(',', ".").parse::<f64>().unwrap_or(0.0);
-                            let mut yon = if arti { 1 } else { -1 };
-                            if sutun == LineCol::Stitches {
-                                yon *= x_sign * line.stitches.signum();
-                            }
+                            let arti = deger.parse::<f64>().unwrap_or(0.0).abs()
+                                > gorunen
+                                    .trim()
+                                    .replace(',', ".")
+                                    .parse::<f64>()
+                                    .unwrap_or(0.0)
+                                    .abs();
+                            let yon = if arti { 1 } else { -1 };
                             let onceki = doc.clone();
                             let line = &mut doc.elements[elem_idx].lines_mut(side)[satir];
                             if kavis_adim(line, sutun, yon) {
