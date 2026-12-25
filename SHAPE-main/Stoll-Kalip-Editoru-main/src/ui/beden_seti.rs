@@ -1,6 +1,6 @@
 //! Beden Seti (XS … XXL): % oranıyla en/boy büyütme-küçültme ve üst üste canlı ön izleme.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
@@ -130,6 +130,8 @@ struct Durum {
     satir_sekme: bool,
     oturum: bool,
     grid_istegi: Option<GridIstegi>,
+    secili_satirlar: BTreeSet<SatirAnahtar>,
+    toplu_satirlar: Vec<usize>,
     gonderilen_eleman: usize,
     arkada: bool,
     filtre: usize,
@@ -176,6 +178,8 @@ impl Default for Durum {
             satir_sekme: true,
             oturum: false,
             grid_istegi: None,
+            secili_satirlar: BTreeSet::new(),
+            toplu_satirlar: Vec::new(),
             gonderilen_eleman: 0,
             arkada: false,
             filtre: 0,
@@ -1318,6 +1322,48 @@ fn satir_ayari(ui: &mut egui::Ui, s: &mut Durum) {
                                     } else {
                                         "Sağ çizgiler"
                                     });
+                                    ui.horizontal(|ui| {
+                                        let t = taraf as u8;
+                                        let secilen: Vec<usize> = s
+                                            .secili_satirlar
+                                            .iter()
+                                            .filter(|k| k.0 == ei && k.1 == t)
+                                            .map(|k| k.2)
+                                            .collect();
+                                        if ui.button("Tümünü seç").clicked() {
+                                            s.secili_satirlar = el
+                                                .lines(side)
+                                                .iter()
+                                                .enumerate()
+                                                .filter(|(_, l)| {
+                                                    filtre == 0 || satir_turu(l, side) == filtre
+                                                })
+                                                .map(|(li, _)| (ei, t, li))
+                                                .collect();
+                                        }
+                                        if ui.button("Seçimi temizle").clicked() {
+                                            s.secili_satirlar.clear();
+                                        }
+                                        let silinecek: Vec<usize> = secilen
+                                            .into_iter()
+                                            .filter(|&li| !el.is_base_line_row(side, li))
+                                            .collect();
+                                        if ui
+                                            .add_enabled(
+                                                !silinecek.is_empty(),
+                                                egui::Button::new(format!(
+                                                    "Seçilenleri sil ({})",
+                                                    silinecek.len()
+                                                )),
+                                            )
+                                            .clicked()
+                                        {
+                                            s.grid_istegi = Some((ei, t, silinecek[0], 3));
+                                            s.toplu_satirlar = silinecek;
+                                            s.secili_satirlar.clear();
+                                            dokunulan = Some(ei);
+                                        }
+                                    });
                                     egui::Grid::new(("satir_grid_grup", ei, taraf))
                                         .striped(true)
                                         .show(ui, |ui| {
@@ -1379,7 +1425,34 @@ fn satir_ayari(ui: &mut egui::Ui, s: &mut Durum) {
                                                 };
 
                                                 let satir_bas = ui.cursor().min;
-                                                ui.label(line.index.to_string());
+                                                if ui
+                                                    .selectable_label(
+                                                        s.secili_satirlar.contains(&anahtar),
+                                                        line.index.to_string(),
+                                                    )
+                                                    .on_hover_text(
+                                                        "Tıkla: seç, Ctrl: ekle/çıkar, Shift: aralık",
+                                                    )
+                                                    .clicked()
+                                                {
+                                                    let m = ui.input(|i| i.modifiers);
+                                                    let t = taraf as u8;
+                                                    s.secili_satirlar
+                                                        .retain(|k| k.0 == ei && k.1 == t);
+                                                    let ilk = s.secili_satirlar.iter().next().map(|k| k.2);
+                                                    if let Some(ilk) = ilk.filter(|_| m.shift) {
+                                                        for r in ilk.min(li)..=ilk.max(li) {
+                                                            s.secili_satirlar.insert((ei, t, r));
+                                                        }
+                                                    } else if m.command {
+                                                        if !s.secili_satirlar.remove(&anahtar) {
+                                                            s.secili_satirlar.insert(anahtar);
+                                                        }
+                                                    } else {
+                                                        s.secili_satirlar.clear();
+                                                        s.secili_satirlar.insert(anahtar);
+                                                    }
+                                                }
                                                 // Ana grid'deki Çizgi editörünü açar (kod 11).
                                                 if ui
                                                     .add_enabled(
@@ -1517,6 +1590,22 @@ fn satir_ayari(ui: &mut egui::Ui, s: &mut Durum) {
                                                     fonk_x,
                                                     (taban, serbest && !taban),
                                                 ) {
+                                                    if (k == 3 || k == 4)
+                                                        && s.secili_satirlar.contains(&anahtar)
+                                                    {
+                                                        s.toplu_satirlar = s
+                                                            .secili_satirlar
+                                                            .iter()
+                                                            .filter(|a| a.0 == ei && a.1 == taraf as u8)
+                                                            .map(|a| a.2)
+                                                            .filter(|&r| {
+                                                                k == 4 || !el.is_base_line_row(side, r)
+                                                            })
+                                                            .collect();
+                                                    }
+                                                    if k <= 3 {
+                                                        s.secili_satirlar.clear();
+                                                    }
                                                     s.grid_istegi = Some((ei, taraf as u8, li, k));
                                                     dokunulan = Some(ei);
                                                 }
@@ -1928,8 +2017,8 @@ pub fn show(
     }
 
     let asil = s.asil.clone().unwrap_or_else(|| Arc::new(doc.clone()));
-    let geri_var = s.izler.iter().any(|p| p[1].ayni(doc));
-    let ileri_var = s.izler.iter().any(|p| p[0].ayni(doc));
+    // Satır ekle / sil işlemleri de ortak geri alma yığınında; butonlar hep açık.
+    let (geri_var, ileri_var) = (true, true);
     let onceki_oto = s.grid_oto_guncelle;
     let mut acik = true;
     let mut e = Eylem::default();
@@ -1980,8 +2069,8 @@ pub fn show(
                 )
             });
             fare_basili = ctx.input(|i| i.pointer.any_down()) || ctx.wants_keyboard_input();
-            e.geri |= ctrl_z && geri_var;
-            e.ileri |= ctrl_y && ileri_var;
+            e.geri |= ctrl_z && geri_var && !ctx.wants_keyboard_input();
+            e.ileri |= ctrl_y && ileri_var && !ctx.wants_keyboard_input();
 
             egui::CentralPanel::default().show(ctx, |ui| {
                 buyuk_yazi(ui);
@@ -2209,7 +2298,11 @@ pub fn show(
         .or_else(|| (s.secili_eleman != s.gonderilen_eleman).then_some((s.secili_eleman, 0, 0, 0)));
     if let Some(istek) = istek {
         s.gonderilen_eleman = istek.0;
-        ctx.data_mut(|d| d.insert_temp(egui::Id::new("beden_seti_grid_istegi"), istek));
+        let toplu = std::mem::take(&mut s.toplu_satirlar);
+        ctx.data_mut(|d| {
+            d.insert_temp(egui::Id::new("beden_seti_grid_istegi"), istek);
+            d.insert_temp(egui::Id::new("beden_seti_secili_satirlar"), toplu);
+        });
         if istek.3 >= 9 {
             s.arkada = true;
             ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::Focus);
