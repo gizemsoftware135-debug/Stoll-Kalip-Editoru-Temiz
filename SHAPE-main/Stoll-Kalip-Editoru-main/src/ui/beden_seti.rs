@@ -1125,6 +1125,81 @@ fn fonksiyon_menusu(
     secildi
 }
 
+/// Satırın üzerinde sağ tıkla açılan menü. Seçilen işlemin grid kodunu döndürür.
+fn satir_menusu(
+    ui: &egui::Ui,
+    anahtar: SatirAnahtar,
+    satir: egui::Rect,
+    haric_x: std::ops::RangeInclusive<f32>,
+    (taban, editor_acik): (bool, bool),
+) -> Option<u8> {
+    let ctx = ui.ctx();
+    let id = egui::Id::new("beden_seti_satir_menu");
+    let (sag_tik, tik, esc, fare) = ctx.input(|i| {
+        (
+            i.pointer.secondary_clicked(),
+            i.pointer.any_click(),
+            i.key_pressed(egui::Key::Escape),
+            i.pointer.interact_pos(),
+        )
+    });
+    let yeni = fare.filter(|&p| {
+        sag_tik
+            && satir.contains(p)
+            && ui.clip_rect().contains(p)
+            && !haric_x.contains(&p.x)
+            && ctx.layer_id_at(p) == Some(ui.layer_id())
+    });
+    if let Some(p) = yeni {
+        ctx.data_mut(|d| d.insert_temp(id, (anahtar, p)));
+    }
+    let (acik_satir, yer) = ctx.data(|d| d.get_temp::<(SatirAnahtar, Pos2)>(id))?;
+    if acik_satir != anahtar {
+        return None;
+    }
+    let kopya_var = ctx.data(|d| {
+        d.get_temp::<bool>(egui::Id::new("beden_seti_kopya_var"))
+            .unwrap_or(false)
+    });
+    let mut kod = None;
+    let alan = egui::Area::new(id.with("alan"))
+        .order(egui::Order::Foreground)
+        .fixed_pos(yer)
+        .constrain(true)
+        .show(ctx, |ui| {
+            egui::Frame::popup(ui.style()).show(ui, |ui| {
+                for (k, yazi, acik) in [
+                    (1, "Öne ekle (seçilenden önce)", true),
+                    (2, "Arkaya ekle (sona)", true),
+                    (3, "Sırayı sil", !taban),
+                    (4, "Kopyala", true),
+                    (5, "Ekle+Yapıştır", kopya_var),
+                    (6, "Üzerine Yapıştır", kopya_var && editor_acik),
+                    (7, "Simetrik Ekle+Yapıştır", kopya_var),
+                    (8, "Simetrik Üzerine Yapıştır", kopya_var && editor_acik),
+                    (9, "Özellikler...", true),
+                    (10, "Özellikleri başka çizgiden al...", true),
+                    (11, "Satır Editörü...", editor_acik),
+                ] {
+                    if k == 4 || k == 9 {
+                        ui.separator();
+                    }
+                    let buton = egui::Button::new(yazi)
+                        .frame(false)
+                        .min_size(vec2(230.0, 20.0));
+                    if ui.add_enabled(acik, buton).clicked() {
+                        kod = Some(k);
+                    }
+                }
+            });
+        });
+    let disarida = tik && yeni.is_none() && !fare.is_some_and(|p| alan.response.rect.contains(p));
+    if kod.is_some() || esc || disarida {
+        ctx.data_mut(|d| d.remove::<(SatirAnahtar, Pos2)>(id));
+    }
+    kod
+}
+
 /// Tek parça, grup düzeninde satır ayarı: sağdaki − / + butonlarıyla Boy/En değiştirir ve grid'i yeniler.
 fn satir_ayari(ui: &mut egui::Ui, s: &mut Durum) {
     let beden = s.secili;
@@ -1303,6 +1378,7 @@ fn satir_ayari(ui: &mut egui::Ui, s: &mut Durum) {
                                                     (f64::from(line.rows), f64::from(line.stitches))
                                                 };
 
+                                                let satir_bas = ui.cursor().min;
                                                 ui.label(line.index.to_string());
                                                 // Ana grid'deki Çizgi editörünü açar (kod 11).
                                                 if ui
@@ -1364,6 +1440,8 @@ fn satir_ayari(ui: &mut egui::Ui, s: &mut Durum) {
                                                     }
                                                 }
 
+                                                // Fonksiyon hücresinin kendi sağ tık menüsü var.
+                                                let fonk_bas = ui.cursor().left();
                                                 if fonksiyon_menusu(
                                                     ui,
                                                     anahtar,
@@ -1375,6 +1453,7 @@ fn satir_ayari(ui: &mut egui::Ui, s: &mut Durum) {
                                                 ) {
                                                     dokunulan = Some(ei);
                                                 }
+                                                let fonk_x = fonk_bas..=ui.cursor().left();
 
                                                 hucre(
                                                     ui,
@@ -1424,6 +1503,23 @@ fn satir_ayari(ui: &mut egui::Ui, s: &mut Durum) {
                                                 });
 
                                                 ui.end_row();
+                                                let satir = egui::Rect::from_min_max(
+                                                    satir_bas,
+                                                    egui::pos2(
+                                                        ui.clip_rect().right(),
+                                                        ui.cursor().top(),
+                                                    ),
+                                                );
+                                                if let Some(k) = satir_menusu(
+                                                    ui,
+                                                    anahtar,
+                                                    satir,
+                                                    fonk_x,
+                                                    (taban, serbest && !taban),
+                                                ) {
+                                                    s.grid_istegi = Some((ei, taraf as u8, li, k));
+                                                    dokunulan = Some(ei);
+                                                }
                                                 if a != onceki {
                                                     s.ayar.satirlar.insert(anahtar, a);
                                                     degisti = true;
