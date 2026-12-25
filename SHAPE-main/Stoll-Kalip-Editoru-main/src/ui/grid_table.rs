@@ -994,6 +994,34 @@ fn show_lines_card_header(
             activate_lines_side(state);
             actions.push(AppAction::AppendLine);
         }
+        if grid_header_button(
+            ui,
+            tr_en("Tümünü Seç", "Select All"),
+            tr_en("Tablodaki tüm sıraları seç", "Select all rows in the table"),
+            line_count > 0,
+            hdr_scale,
+        )
+        .clicked()
+        {
+            activate_lines_side(state);
+            state.selected_rows = (0..line_count).collect();
+        }
+        if grid_header_button(
+            ui,
+            tr_en("Tümünü Kopyala", "Copy All"),
+            tr_en(
+                "Tüm sıraları seç ve kopyala",
+                "Select all rows and copy them",
+            ),
+            line_count > 0,
+            hdr_scale,
+        )
+        .clicked()
+        {
+            activate_lines_side(state);
+            state.selected_rows = (0..line_count).collect();
+            actions.push(AppAction::CopySelectedLines);
+        }
     };
 
     let avail_w = ui.available_width();
