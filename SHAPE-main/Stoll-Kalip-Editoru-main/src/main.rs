@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod app;
+mod lisans;
 mod single_instance;
 mod ui;
 
@@ -54,6 +55,10 @@ fn main() -> eframe::Result<()> {
         Some(g) => g,
         None => return Ok(()),
     };
+    // Parola: bu bilgisayarda bir kez sorulur.
+    if !lisans::kontrol() {
+        return Ok(());
+    }
     let is_capture = std::env::var_os("KALIPEDITOR_CAPTURE_DIR").is_some();
 
     let saved_placement = if !is_capture {
